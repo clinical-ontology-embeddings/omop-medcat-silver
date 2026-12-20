@@ -185,3 +185,17 @@ def test_check_staged_private_artifacts_allows_synthetic_example_rows():
     staged = ["examples/synthetic_text_concept_dataset.jsonl"]
 
     assert check_staged_private_artifacts(Path.cwd(), staged) == []
+
+
+@pytest.mark.parametrize("name", ["rows.ndjson", "rows.parquet"])
+def test_collect_violations_flags_row_files_with_other_extensions(tmp_path: Path, name: str):
+    _write(tmp_path / "docs" / name, "x")
+
+    assert any(name in v for v in collect_public_dataset_release_violations(tmp_path))
+
+
+@pytest.mark.parametrize("name", ["rows.csv", "rows.tsv"])
+def test_collect_violations_flags_row_ids_in_tabular_files(tmp_path: Path, name: str):
+    _write(tmp_path / "docs" / name, '{"subject_id": 12345678, "hadm_id": 2}\n')
+
+    assert any(name in v for v in collect_public_dataset_release_violations(tmp_path))

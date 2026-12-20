@@ -9,6 +9,7 @@ import gzip
 import json
 import re
 import sys
+from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -214,8 +215,17 @@ def sentence_spans(
     max_sentences: int = 20,
 ) -> list[tuple[int, int, str]]:
     """Return sentence spans in original note offsets after light clinical cleanup."""
+    return [span[:3] for span in _sentence_spans(text, min_words, max_sentences)]
+
+
+def _sentence_spans(
+    text: str,
+    min_words: int,
+    max_sentences: int,
+) -> list[tuple[int, int, str, list[int]]]:
+    """Like sentence_spans, plus each stored sentence char's original note offset."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    spans: list[tuple[int, int, str]] = []
+    spans: list[tuple[int, int, str, list[int]]] = []
     paragraph_chars: list[str] = []
     paragraph_offsets: list[int] = []
 
@@ -302,14 +312,13 @@ def _clinical_line_segments(line: str, base_offset: int) -> list[tuple[str, list
 def _append_sentence_spans(
     paragraph: str,
     paragraph_offsets: list[int],
-    spans: list[tuple[int, int, str]],
+    spans: list[tuple[int, int, str, list[int]]],
     min_words: int,
     max_sentences: int,
 ) -> None:
     relative_start = 0
     for part in SENTENCE_BOUNDARY_RE.split(paragraph):
-        sentence = re.sub(r"\s+", " ", part.strip())
-        if not sentence:
+        if not part.strip():
             relative_start += len(part) + 1
             continue
         start = paragraph.find(part, relative_start)
@@ -317,11 +326,21 @@ def _append_sentence_spans(
             start = relative_start
         end = start + len(part)
         relative_start = end
+        lead = len(part) - len(part.lstrip())
+        # Collapse whitespace runs like re.sub(r"\s+", " ") but keep each kept char's note offset.
+        chars: list[str] = []
+        char_offsets: list[int] = []
+        for idx, char in enumerate(part.strip(), start + lead):
+            if char.isspace() and chars and chars[-1] == " ":
+                continue
+            chars.append(" " if char.isspace() else char)
+            char_offsets.append(paragraph_offsets[idx])
+        sentence = "".join(chars)
         if _word_count(sentence) < min_words:
             continue
         original_start = paragraph_offsets[start]
         original_end = paragraph_offsets[end - 1] + 1
-        spans.append((original_start, original_end, sentence))
+        spans.append((original_start, original_end, sentence, char_offsets))
         if max_sentences > 0 and len(spans) >= max_sentences:
             return
 
@@ -382,7 +401,7 @@ def build_medcat_silver_dataset(
     with dataset_path.open("w") as handle:
         for note in iter_discharge_notes(note_file, max_notes=max_notes):
             seen_notes += 1
-            spans = sentence_spans(
+            spans = _sentence_spans(
                 note["text"],
                 min_words=min_sentence_words,
                 max_sentences=max_sentences_per_note,
@@ -397,21 +416,29 @@ def build_medcat_silver_dataset(
                 continue
             notes_with_mentions += 1
 
-            for sentence_index, (sent_start, sent_end, sentence) in enumerate(spans):
+            for sentence_index, (sent_start, sent_end, sentence, char_offsets) in enumerate(spans):
                 negation_scopes = _negation_scopes(sentence)
+                # Re-base note offsets onto the stored (whitespace-normalized) sentence.
+                local_mentions = [
+                    replace(
+                        mention,
+                        start=bisect_left(char_offsets, mention.start),
+                        end=bisect_left(char_offsets, mention.end),
+                    )
+                    for mention in mentions
+                    if sent_start <= mention.start and mention.end <= sent_end
+                ]
                 sentence_mentions: list[tuple[MedcatMention, bool]] = [
                     (
                         mention,
                         mention.negated
                         or _is_rule_negated(
                             sentence,
-                            mention.start - sent_start,
+                            mention.start,
                             negation_scopes=negation_scopes,
                         ),
                     )
-                    for mention in mentions
-                    if sent_start <= mention.start
-                    and mention.end <= sent_end
+                    for mention in local_mentions
                 ]
                 sentence_mentions = _prune_generic_mentions(sentence_mentions)
                 if not sentence_mentions:
@@ -527,7 +554,7 @@ def _build_row(
             {
                 "start": mention.start,
                 "end": mention.end,
-                "text": mention.text,
+                "text": sentence[mention.start : mention.end],
                 "concept_id": mention.concept_id,
                 "concept_ids": [mention.concept_id],
                 "concept_name": canonical_concept_names.get(mention.concept_id, mention.concept_name),
@@ -541,7 +568,7 @@ def _build_row(
             {
                 "start": mention.start,
                 "end": mention.end,
-                "text": mention.text,
+                "text": sentence[mention.start : mention.end],
                 "concept_id": mention.concept_id,
                 "concept_ids": [mention.concept_id],
                 "concept_name": canonical_concept_names.get(mention.concept_id, mention.concept_name),

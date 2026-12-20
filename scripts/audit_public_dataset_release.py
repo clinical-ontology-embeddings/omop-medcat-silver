@@ -31,6 +31,10 @@ ALLOWED_MARKER_OCCURRENCES = {
     ("tests/test_audit_public_dataset_release.py", "\"sample_rows\""),
     ("tests/test_audit_public_dataset_release.py", "synthetic sensitive row"),
     ("tests/test_audit_public_dataset_release.py", "private-note-id"),
+    ("docs/dataset/medcat_silver_generation.md", "\"subject_id\"/\"hadm_id\" numeric value"),
+    ("tests/test_audit_public_dataset_release.py", "\"subject_id\"/\"hadm_id\" numeric value"),
+    ("tests/medcat_silver_dataset_test.py", "\"subject_id\"/\"hadm_id\" numeric value"),
+    ("tests/test_make_medcat_silver_public_manifest.py", "\"subject_id\"/\"hadm_id\" numeric value"),
 }
 
 FORBIDDEN_JSONL_BASENAMES = {"text_concept_dataset.jsonl"}
@@ -38,10 +42,13 @@ FORBIDDEN_FILENAMES = {"summary.json"}
 FORBIDDEN_BINARY_EXTENSIONS = {
     ".bin",
     ".ckpt",
+    ".arrow",
     ".h5",
+    ".ndjson",
     ".npz",
     ".npy",
     ".onnx",
+    ".parquet",
     ".pkl",
     ".pt",
     ".pth",
@@ -57,6 +64,11 @@ PRIVATE_TEXT_PATTERNS = [
     ),
     ("synthetic sensitive row", lambda text: "synthetic sensitive row" in text),
     ("private-note-id", lambda text: "private-note-id" in text),
+    # Real rows carry numeric ids under these keys; synthetic/example ids are not numeric.
+    (
+        "\"subject_id\"/\"hadm_id\" numeric value",
+        lambda text: re.search(r"\"(?:subject|hadm)_id\"\s*:\s*\"?\d", text) is not None,
+    ),
 ]
 
 
@@ -98,6 +110,7 @@ def _is_text_path(path: Path) -> bool:
         ".py",
         ".sh",
         ".toml",
+        ".tsv",
         ".txt",
         ".yaml",
         ".yml",

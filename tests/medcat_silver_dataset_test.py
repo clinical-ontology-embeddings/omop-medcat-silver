@@ -89,7 +89,10 @@ def _write_omop_vocab(root: Path) -> None:
         )
 
 
-def _write_discharge(path: Path) -> None:
+def _write_discharge(
+    path: Path,
+    text: str = "The patient was treated for pneumonia. No sepsis was present.",
+) -> None:
     with path.open("w", newline="") as handle:
         writer = csv.DictWriter(
             handle,
@@ -114,7 +117,7 @@ def _write_discharge(path: Path) -> None:
                 "note_seq": "1",
                 "charttime": "2026-01-01 00:00:00",
                 "storetime": "",
-                "text": "The patient was treated for pneumonia. No sepsis was present.",
+                "text": text,
             }
         )
 
@@ -942,3 +945,40 @@ def test_build_medcat_silver_dataset_include_negated_records_rule_based_negation
     flags = {m["text"]: (m["negated"], m["assertion"]) for m in rows[0]["mentions"]}
     # Rule-based negation ("denies") must survive into the positive mention record.
     assert flags == {"edema": (True, "negated"), "pneumonia": (False, "present")}
+
+
+def test_mention_offsets_index_into_stored_sentence_text(tmp_path):
+    # Second sentence starts mid-note and has whitespace runs: offsets must follow the stored text.
+    note = "Intro statement is written here.   She  has   pneumonia   but  no   sepsis   today."
+    note_file = tmp_path / "discharge.csv"
+    out_root = tmp_path / "silver"
+    _write_discharge(note_file, note)
+
+    def annotator(text: str):
+        return [
+            MedcatMention(
+                start=text.index(word),
+                end=text.index(word) + len(word),
+                text=word,
+                concept_id=cid,
+                concept_name=word,
+            )
+            for word, cid in (("pneumonia", 111), ("sepsis", 222))
+        ]
+
+    build_medcat_silver_dataset(
+        note_file=note_file,
+        out_root=out_root,
+        annotator=annotator,
+        medcat_version="fake-test",
+        min_sentence_words=3,
+        max_sentences_per_note=0,
+    )
+
+    rows = [json.loads(line) for line in (out_root / "text_concept_dataset.jsonl").read_text().splitlines()]
+    assert len(rows) == 1 and rows[0]["text"] == "She has pneumonia but no sepsis today."
+    for key in ("mentions", "hard_negative_mentions"):
+        for m in rows[0][key]:
+            assert rows[0]["text"][m["start"] : m["end"]] == m["text"]
+    assert [m["text"] for m in rows[0]["mentions"]] == ["pneumonia"]
+    assert [m["text"] for m in rows[0]["hard_negative_mentions"]] == ["sepsis"]

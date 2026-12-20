@@ -137,7 +137,8 @@ EXTREM: no edema
 
 MedCAT은 note 전체 텍스트에 대해 실행한다. 이후 mention의 original note
 `start/end` offset이 어떤 sentence/statement span에 포함되는지 확인해서 해당
-row에 붙인다.
+row에 붙인다. row에 저장되는 `mentions[].start/end`는 note offset이 아니라 저장된
+`text`(공백 정규화 후 sentence) 기준이므로 `text[start:end]`가 mention text와 같다.
 
 positive 조건:
 
